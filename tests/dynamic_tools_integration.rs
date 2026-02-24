@@ -65,6 +65,7 @@ fn sample_shell_tool(id: &str, name: &str) -> DynamicToolDef {
         created_at: Utc::now(),
         updated_at: Utc::now(),
         created_by: Some("zeroclaw_user".into()),
+        progress_tpl: None,
     }
 }
 
@@ -166,17 +167,12 @@ fn registry_empty_and_remove_nonexistent_behaves_safely() {
 fn registry_rejects_static_tool_name_collision() {
     let tmp = TempDir::new().unwrap();
     let security = Arc::new(SecurityPolicy::default());
-    let static_tools: Vec<Arc<dyn Tool>> = vec![Arc::new(
-        zeroclaw::tools::FileReadTool::new(security.clone()),
-    )];
+    let static_tools: Vec<Arc<dyn Tool>> = vec![Arc::new(zeroclaw::tools::FileReadTool::new(
+        security.clone(),
+    ))];
 
     let path = tmp.path().join("registry.json");
-    let reg = DynamicRegistry::new(
-        static_tools,
-        default_config(),
-        path,
-        build_ctx(&tmp),
-    );
+    let reg = DynamicRegistry::new(static_tools, default_config(), path, build_ctx(&tmp));
 
     // Try to add a tool named "file_read" which already exists as a static tool
     let mut def = sample_shell_tool("collision-1", "file_read");
@@ -507,7 +503,10 @@ async fn manage_hooks_execute_disable_prevents_hook_in_snapshot() {
         .unwrap();
 
     let snap = reg.snapshot();
-    assert!(snap.dynamic_hooks.is_empty(), "disabled hook should not appear in snapshot");
+    assert!(
+        snap.dynamic_hooks.is_empty(),
+        "disabled hook should not appear in snapshot"
+    );
 }
 
 #[tokio::test]
@@ -594,6 +593,7 @@ async fn shell_dynamic_tool_echo_executes_and_returns_stdout() {
             created_at: Utc::now(),
             updated_at: Utc::now(),
             created_by: None,
+            progress_tpl: None,
         },
         None,
     )
@@ -638,6 +638,7 @@ async fn shell_dynamic_tool_cat_reads_fixture_file() {
             created_at: Utc::now(),
             updated_at: Utc::now(),
             created_by: None,
+            progress_tpl: None,
         },
         None,
     )
@@ -677,6 +678,7 @@ fn http_dynamic_tool_invalid_spec_rejected_by_validation() {
                 created_at: Utc::now(),
                 updated_at: Utc::now(),
                 created_by: None,
+                progress_tpl: None,
             },
             None,
         )
@@ -707,11 +709,16 @@ fn http_dynamic_tool_valid_spec_accepted() {
             created_at: Utc::now(),
             updated_at: Utc::now(),
             created_by: None,
+            progress_tpl: None,
         },
         None,
     );
 
-    assert!(result.is_ok(), "valid HTTP spec should be accepted: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "valid HTTP spec should be accepted: {:?}",
+        result.err()
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -748,9 +755,7 @@ async fn hook_filter_channel_only_matches_target_channel() {
     // Tool call with no channel context: the tool_name filter matches (None = any),
     // but the channel filter is only checked in on_message_received/on_message_sending.
     // For before_tool_call, only tool_name filter is checked.
-    let result = hook
-        .before_tool_call("some_tool".into(), json!({}))
-        .await;
+    let result = hook.before_tool_call("some_tool".into(), json!({})).await;
     // Cancel should fire because there's no tool_name filter restricting it
     assert!(result.is_cancel());
 }
@@ -786,9 +791,7 @@ async fn hook_filter_tool_name_only_matches_target_tool() {
     assert!(result.is_cancel());
 
     // Non-matching tool name
-    let result = hook
-        .before_tool_call("file_read".into(), json!({}))
-        .await;
+    let result = hook.before_tool_call("file_read".into(), json!({})).await;
     assert!(!result.is_cancel());
 }
 
@@ -820,11 +823,17 @@ async fn hook_filter_channel_and_tool_requires_both() {
 
     // Tool matches, channel not checked in before_tool_call (only tool_name filter)
     let result = hook.before_tool_call("shell".into(), json!({})).await;
-    assert!(result.is_cancel(), "tool_name match should trigger cancel in before_tool_call");
+    assert!(
+        result.is_cancel(),
+        "tool_name match should trigger cancel in before_tool_call"
+    );
 
     // Tool doesn't match
     let result = hook.before_tool_call("file_read".into(), json!({})).await;
-    assert!(!result.is_cancel(), "wrong tool_name should not trigger cancel");
+    assert!(
+        !result.is_cancel(),
+        "wrong tool_name should not trigger cancel"
+    );
 }
 
 #[tokio::test]
@@ -984,9 +993,7 @@ fn hook_phase_validation_rejects_cancel_in_post_phase() {
 
     // Pre allows Cancel, ModifyArgs, InjectPromptSuffix
     assert!(validate_phase_effect(&HookPhase::Pre, &HookEffect::Cancel("ok".into())).is_ok());
-    assert!(
-        validate_phase_effect(&HookPhase::Pre, &HookEffect::ModifyArgs(json!({}))).is_ok()
-    );
+    assert!(validate_phase_effect(&HookPhase::Pre, &HookEffect::ModifyArgs(json!({}))).is_ok());
     assert!(validate_phase_effect(
         &HookPhase::Pre,
         &HookEffect::InjectPromptSuffix("ok".into())
@@ -1093,11 +1100,7 @@ fn persistence_corrupt_file_is_quarantined_and_registry_recovers() {
     let corrupt_files: Vec<_> = std::fs::read_dir(parent)
         .unwrap()
         .filter_map(|e| e.ok())
-        .filter(|e| {
-            e.file_name()
-                .to_string_lossy()
-                .contains(".corrupt.")
-        })
+        .filter(|e| e.file_name().to_string_lossy().contains(".corrupt."))
         .collect();
     assert!(
         !corrupt_files.is_empty(),
@@ -1124,8 +1127,10 @@ fn persistence_missing_file_returns_empty_default() {
 fn quota_enforcement_max_tools_limit() {
     let reg = DynamicRegistry::new_empty(tiny_config());
 
-    reg.add_tool(sample_shell_tool("t1", "tool_1"), None).unwrap();
-    reg.add_tool(sample_shell_tool("t2", "tool_2"), None).unwrap();
+    reg.add_tool(sample_shell_tool("t1", "tool_1"), None)
+        .unwrap();
+    reg.add_tool(sample_shell_tool("t2", "tool_2"), None)
+        .unwrap();
 
     // Third tool should fail (limit = 2)
     let err = reg
@@ -1142,12 +1147,22 @@ fn quota_enforcement_max_hooks_limit() {
     let reg = DynamicRegistry::new_empty(tiny_config());
 
     reg.add_hook(
-        sample_hook("h1", "hook_1", HookPhase::Pre, HookEffect::Cancel("a".into())),
+        sample_hook(
+            "h1",
+            "hook_1",
+            HookPhase::Pre,
+            HookEffect::Cancel("a".into()),
+        ),
         None,
     )
     .unwrap();
     reg.add_hook(
-        sample_hook("h2", "hook_2", HookPhase::Pre, HookEffect::Cancel("b".into())),
+        sample_hook(
+            "h2",
+            "hook_2",
+            HookPhase::Pre,
+            HookEffect::Cancel("b".into()),
+        ),
         None,
     )
     .unwrap();
@@ -1155,7 +1170,12 @@ fn quota_enforcement_max_hooks_limit() {
     // Third hook should fail (limit = 2)
     let err = reg
         .add_hook(
-            sample_hook("h3", "hook_3", HookPhase::Pre, HookEffect::Cancel("c".into())),
+            sample_hook(
+                "h3",
+                "hook_3",
+                HookPhase::Pre,
+                HookEffect::Cancel("c".into()),
+            ),
             None,
         )
         .unwrap_err();
@@ -1215,7 +1235,10 @@ fn snapshot_isolation_excludes_post_snapshot_tool_additions() {
 
     // Original snapshot should NOT contain the new tool
     let snap_names: Vec<&str> = snap.all_tools.iter().map(|t| t.name()).collect();
-    assert!(!snap_names.contains(&"after_snap"), "post-snapshot addition should not appear");
+    assert!(
+        !snap_names.contains(&"after_snap"),
+        "post-snapshot addition should not appear"
+    );
 
     // But a new snapshot SHOULD contain it
     let new_snap = reg.snapshot();
@@ -1351,6 +1374,7 @@ fn unknown_tool_kind_rejected() {
         created_at: Utc::now(),
         updated_at: Utc::now(),
         created_by: None,
+        progress_tpl: None,
     };
 
     let err = reg.add_tool(def, None).unwrap_err();

@@ -61,6 +61,7 @@ pub(crate) mod multimodal;
 pub mod observability;
 pub(crate) mod onboard;
 pub mod peripherals;
+pub mod progress;
 pub mod providers;
 pub mod rag;
 pub mod runtime;

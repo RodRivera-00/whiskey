@@ -106,22 +106,6 @@ pub(crate) const PROGRESS_MIN_INTERVAL_MS: u64 = 500;
 /// Used before streaming the final answer so progress lines are replaced by the clean response.
 pub(crate) const DRAFT_CLEAR_SENTINEL: &str = "\x00CLEAR\x00";
 
-/// Extract a short hint from tool call arguments for progress display.
-fn truncate_tool_args_for_progress(name: &str, args: &serde_json::Value, max_len: usize) -> String {
-    let hint = match name {
-        "shell" => args.get("command").and_then(|v| v.as_str()),
-        "file_read" | "file_write" => args.get("path").and_then(|v| v.as_str()),
-        _ => args
-            .get("action")
-            .and_then(|v| v.as_str())
-            .or_else(|| args.get("query").and_then(|v| v.as_str())),
-    };
-    match hint {
-        Some(s) => truncate_with_ellipsis(s, max_len),
-        None => String::new(),
-    }
-}
-
 /// Convert a tool registry to OpenAI function-calling format for native tool support.
 fn tools_to_openai_format(tools_registry: &[Box<dyn Tool>]) -> Vec<serde_json::Value> {
     tools_registry
@@ -2133,8 +2117,7 @@ pub(crate) async fn run_tool_call_loop(
         let chat_result = if let (Some(tx), true) =
             (on_delta.as_ref(), provider.supports_progress_streaming())
         {
-            let progress_future =
-                provider.chat_with_progress(chat_request, model, temperature, tx);
+            let progress_future = provider.chat_with_progress(chat_request, model, temperature, tx);
             if let Some(token) = cancellation_token.as_ref() {
                 tokio::select! {
                     () = token.cancelled() => return Err(ToolLoopCancelled.into()),
@@ -2514,12 +2497,13 @@ pub(crate) async fn run_tool_call_loop(
 
             // ── Progress: tool start ────────────────────────────
             if let Some(ref tx) = on_delta {
-                let hint = truncate_tool_args_for_progress(&tool_name, &tool_args, 60);
-                let progress = if hint.is_empty() {
-                    format!("\u{23f3} {}\n", tool_name)
-                } else {
-                    format!("\u{23f3} {}: {hint}\n", tool_name)
-                };
+                let tpl = dynamic_snapshot
+                    .as_ref()
+                    .and_then(|s| s.progress_template(&tool_name));
+                let progress = format!(
+                    "{}\n",
+                    crate::progress::format_tool_progress(&tool_name, &tool_args, tpl)
+                );
                 tracing::debug!(tool = %tool_name, "Sending progress start to draft");
                 let _ = tx.send(progress).await;
             }
@@ -2779,12 +2763,12 @@ pub async fn run(
         persistence_path,
         build_ctx,
     ));
-    tools_registry.push(Box::new(
-        crate::tools::manage_tools::ManageToolsTool::new(dynamic_registry.clone()),
-    ));
-    tools_registry.push(Box::new(
-        crate::tools::manage_hooks::ManageHooksTool::new(dynamic_registry.clone()),
-    ));
+    tools_registry.push(Box::new(crate::tools::manage_tools::ManageToolsTool::new(
+        dynamic_registry.clone(),
+    )));
+    tools_registry.push(Box::new(crate::tools::manage_hooks::ManageHooksTool::new(
+        dynamic_registry.clone(),
+    )));
 
     // ── Resolve provider ─────────────────────────────────────────
     let provider_name = provider_override
@@ -3169,10 +3153,13 @@ pub async fn run(
             if !native_tools {
                 let snapshot = dynamic_registry.snapshot();
                 if !snapshot.all_tools.is_empty() {
-                    let dynamic_docs =
-                        crate::agent::dispatcher::format_dynamic_tool_docs(
-                            &snapshot.all_tools.iter().map(|t| t.spec()).collect::<Vec<_>>(),
-                        );
+                    let dynamic_docs = crate::agent::dispatcher::format_dynamic_tool_docs(
+                        &snapshot
+                            .all_tools
+                            .iter()
+                            .map(|t| t.spec())
+                            .collect::<Vec<_>>(),
+                    );
                     let refreshed = format!("{system_prompt}{dynamic_docs}");
                     if let Some(sys) = history.first_mut() {
                         if sys.role == "system" {
@@ -3325,12 +3312,12 @@ pub async fn process_message(config: Config, message: &str) -> Result<String> {
         pm_persistence_path,
         pm_build_ctx,
     ));
-    tools_registry.push(Box::new(
-        crate::tools::manage_tools::ManageToolsTool::new(pm_dynamic_registry.clone()),
-    ));
-    tools_registry.push(Box::new(
-        crate::tools::manage_hooks::ManageHooksTool::new(pm_dynamic_registry.clone()),
-    ));
+    tools_registry.push(Box::new(crate::tools::manage_tools::ManageToolsTool::new(
+        pm_dynamic_registry.clone(),
+    )));
+    tools_registry.push(Box::new(crate::tools::manage_hooks::ManageHooksTool::new(
+        pm_dynamic_registry.clone(),
+    )));
 
     let provider_name = config.default_provider.as_deref().unwrap_or("openrouter");
     let model_name = config

@@ -181,6 +181,11 @@ pub struct DynamicToolDef {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub created_by: Option<String>,
+    /// Optional progress template for streaming display (e.g. `"🚀 Deploying {branch} to {server}"`).
+    /// Uses `{param_name}` placeholders substituted with actual arguments at runtime.
+    /// Max 160 chars. If absent, a generic fallback is used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress_tpl: Option<String>,
 }
 
 /// A dynamically registered hook definition, persisted to disk.
@@ -521,6 +526,15 @@ pub struct RegistrySnapshot {
     pub tool_specs: Arc<Vec<ToolSpec>>,
     /// Enabled dynamic hooks sorted by (priority desc, id asc).
     pub dynamic_hooks: Arc<Vec<Arc<dyn HookHandler>>>,
+    /// User-defined progress templates for enabled dynamic tools, keyed by tool name.
+    progress_templates: std::collections::HashMap<String, String>,
+}
+
+impl RegistrySnapshot {
+    /// Look up the user-defined progress template for a dynamic tool by name.
+    pub fn progress_template(&self, tool_name: &str) -> Option<&str> {
+        self.progress_templates.get(tool_name).map(|s| s.as_str())
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1020,6 +1034,18 @@ impl DynamicRegistry {
             .map(|(_, inst)| inst.clone() as Arc<dyn HookHandler>)
             .collect();
 
+        // Collect progress templates from enabled dynamic tools.
+        let progress_templates: std::collections::HashMap<String, String> = state
+            .tools
+            .values()
+            .filter(|def| def.enabled)
+            .filter_map(|def| {
+                def.progress_tpl
+                    .as_ref()
+                    .map(|tpl| (def.name.clone(), tpl.clone()))
+            })
+            .collect();
+
         RegistrySnapshot {
             state_revision: state.state_revision,
             tool_revision: state.tool_revision,
@@ -1027,6 +1053,7 @@ impl DynamicRegistry {
             all_tools: Arc::new(all_tools),
             tool_specs: Arc::new(tool_specs),
             dynamic_hooks: Arc::new(dynamic_hooks),
+            progress_templates,
         }
     }
 
@@ -1105,6 +1132,7 @@ mod tests {
             created_at: Utc::now(),
             updated_at: Utc::now(),
             created_by: Some("zeroclaw_user".into()),
+            progress_tpl: None,
         }
     }
 
@@ -1797,6 +1825,7 @@ mod tests {
             created_at: Utc::now(),
             updated_at: Utc::now(),
             created_by: Some("zeroclaw_user".into()),
+            progress_tpl: None,
         }
     }
 

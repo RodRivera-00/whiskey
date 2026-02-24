@@ -489,6 +489,7 @@ mod tests {
             created_at: Utc::now(),
             updated_at: Utc::now(),
             created_by: Some("zeroclaw_user".into()),
+            progress_tpl: None,
         }
     }
 
@@ -508,6 +509,7 @@ mod tests {
             created_at: Utc::now(),
             updated_at: Utc::now(),
             created_by: Some("zeroclaw_user".into()),
+            progress_tpl: None,
         }
     }
 
@@ -708,6 +710,7 @@ mod tests {
             created_at: Utc::now(),
             updated_at: Utc::now(),
             created_by: None,
+            progress_tpl: None,
         };
 
         let ctx = ToolBuildContext {
@@ -783,6 +786,7 @@ mod tests {
             created_at: Utc::now(),
             updated_at: Utc::now(),
             created_by: None,
+            progress_tpl: None,
         };
 
         let ctx = ToolBuildContext {

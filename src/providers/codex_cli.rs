@@ -73,8 +73,12 @@ impl CodexCliProvider {
             }
             return Some(PathBuf::from(path));
         }
-        directories::UserDirs::new()
-            .map(|u| u.home_dir().join(".zeroclaw").join("state").join("codex-sessions.json"))
+        directories::UserDirs::new().map(|u| {
+            u.home_dir()
+                .join(".zeroclaw")
+                .join("state")
+                .join("codex-sessions.json")
+        })
     }
 
     /// Load sessions from a JSON file on disk. Returns empty map on any error.
@@ -208,9 +212,8 @@ impl CodexCliProvider {
                 return String::new();
             };
             let mut buf = String::new();
-            let _ =
-                tokio::io::AsyncReadExt::read_to_string(&mut BufReader::new(stderr), &mut buf)
-                    .await;
+            let _ = tokio::io::AsyncReadExt::read_to_string(&mut BufReader::new(stderr), &mut buf)
+                .await;
             buf
         });
 
@@ -237,7 +240,10 @@ impl CodexCliProvider {
         let status = child.wait().await.context("Failed to wait for Codex CLI")?;
 
         if !status.success() {
-            let code = status.code().map(|c| c.to_string()).unwrap_or_else(|| "unknown".into());
+            let code = status
+                .code()
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| "unknown".into());
             tracing::warn!(
                 code,
                 stderr = %stderr_output.chars().take(200).collect::<String>(),
@@ -330,12 +336,7 @@ impl CodexCliProvider {
 
     /// Resume an existing codex session with a new prompt.
     /// Returns Ok(response_text) on success, Err on failure.
-    async fn exec_resume(
-        &self,
-        thread_id: &str,
-        prompt: &str,
-        model: &str,
-    ) -> Result<String> {
+    async fn exec_resume(&self, thread_id: &str, prompt: &str, model: &str) -> Result<String> {
         let args = build_codex_resume_args(thread_id, model);
         let (stdout, success) = self.run_codex(&args, prompt).await?;
 
@@ -400,10 +401,7 @@ pub(crate) fn build_codex_exec_args(model: &str, sandbox: &str) -> Vec<String> {
 }
 
 /// Build the argument list for `codex exec resume <thread_id>`.
-pub(crate) fn build_codex_resume_args(
-    thread_id: &str,
-    model: &str,
-) -> Vec<String> {
+pub(crate) fn build_codex_resume_args(thread_id: &str, model: &str) -> Vec<String> {
     vec![
         "exec".into(),
         "resume".into(),
@@ -581,6 +579,10 @@ fn sanitize_for_draft(text: &str) -> String {
 /// Returns `Some(formatted_message)` for events worth showing to the user,
 /// `None` for internal/ignored events. Safe gating: only whitelisted event
 /// shapes produce output.
+///
+/// For `function_call` events, extracts tool arguments and uses the shared
+/// progress formatter to produce descriptive messages (e.g. "📖 Reading: /src/main.rs"
+/// instead of just "🔧 file_read").
 pub(crate) fn format_codex_event(line: &str) -> Option<String> {
     let line = line.trim();
     if line.is_empty() {
@@ -595,9 +597,8 @@ pub(crate) fn format_codex_event(line: &str) -> Option<String> {
             let payload = event.get("payload")?;
 
             // Skip internal metrics and prompt echoes.
-            if let Some(
-                "token_count" | "user_message" | "task_started" | "task_complete",
-            ) = payload.get("type").and_then(Value::as_str)
+            if let Some("token_count" | "user_message" | "task_started" | "task_complete") =
+                payload.get("type").and_then(Value::as_str)
             {
                 return None;
             }
@@ -622,7 +623,10 @@ pub(crate) fn format_codex_event(line: &str) -> Option<String> {
 
             if item_type == "function_call" {
                 let name = item.get("name").and_then(Value::as_str).unwrap_or("tool");
-                Some(format!("🔧 {}\n", sanitize_for_draft(name)))
+
+                // Try to extract arguments for rich progress formatting.
+                let args = extract_function_call_args(item);
+                Some(crate::progress::format_tool_progress(name, &args, None))
             } else {
                 None
             }
@@ -630,6 +634,41 @@ pub(crate) fn format_codex_event(line: &str) -> Option<String> {
 
         _ => None,
     }
+}
+
+/// Extract tool arguments from a Codex CLI function_call event item.
+///
+/// The `arguments` field may be:
+/// - A JSON string that needs parsing (OpenAI Responses API format)
+/// - A JSON object (direct format)
+/// - Missing or malformed (returns empty object)
+fn extract_function_call_args(item: &Value) -> Value {
+    if let Some(args_value) = item.get("arguments") {
+        // Case 1: arguments is a JSON string that needs parsing.
+        if let Some(args_str) = args_value.as_str() {
+            if let Ok(parsed) = serde_json::from_str::<Value>(args_str) {
+                return parsed;
+            }
+        }
+        // Case 2: arguments is already a JSON object.
+        if args_value.is_object() {
+            return args_value.clone();
+        }
+    }
+
+    // Fallback: try `input` or `params` fields.
+    if let Some(input) = item.get("input") {
+        if input.is_object() {
+            return input.clone();
+        }
+    }
+    if let Some(params) = item.get("params") {
+        if params.is_object() {
+            return params.clone();
+        }
+    }
+
+    Value::Object(serde_json::Map::new())
 }
 
 #[async_trait]
@@ -766,8 +805,9 @@ impl Provider for CodexCliProvider {
         // If no session_id, fall back to stateless streaming.
         let Some(sid) = request.session_id else {
             let prompt = serialize_history(messages);
-            let (text, _thread_id) =
-                self.exec_fresh_streaming(&prompt, model, on_progress).await?;
+            let (text, _thread_id) = self
+                .exec_fresh_streaming(&prompt, model, on_progress)
+                .await?;
             return Ok(ChatResponse {
                 text: Some(text),
                 tool_calls: Vec::new(),
@@ -816,8 +856,9 @@ impl Provider for CodexCliProvider {
 
         // Fresh exec with streaming.
         let prompt = serialize_history(messages);
-        let (text, thread_id) =
-            self.exec_fresh_streaming(&prompt, model, on_progress).await?;
+        let (text, thread_id) = self
+            .exec_fresh_streaming(&prompt, model, on_progress)
+            .await?;
 
         if let Some(tid) = thread_id {
             self.store_session(
@@ -1228,10 +1269,34 @@ mod tests {
 
     #[test]
     fn format_event_tool_call() {
+        // Without arguments, file_read shows its fallback description.
         let line = r#"{"type":"response_item","payload":{"item":{"type":"function_call","name":"file_read"}}}"#;
         let result = format_codex_event(line).unwrap();
-        assert!(result.starts_with("🔧 "));
-        assert!(result.contains("file_read"));
+        assert!(result.contains("Reading file"));
+    }
+
+    #[test]
+    fn format_event_tool_call_with_args() {
+        // With arguments as a JSON string (OpenAI Responses API format).
+        let line = r#"{"type":"response_item","payload":{"item":{"type":"function_call","name":"file_read","arguments":"{\"path\":\"/src/main.rs\"}"}}}"#;
+        let result = format_codex_event(line).unwrap();
+        assert!(result.contains("Reading: /src/main.rs"));
+    }
+
+    #[test]
+    fn format_event_tool_call_with_args_object() {
+        // With arguments as a direct JSON object.
+        let line = r#"{"type":"response_item","payload":{"item":{"type":"function_call","name":"shell","arguments":{"command":"ls -la"}}}}"#;
+        let result = format_codex_event(line).unwrap();
+        assert!(result.contains("Running: ls -la"));
+    }
+
+    #[test]
+    fn format_event_tool_call_with_input_field() {
+        // Some models use "input" instead of "arguments".
+        let line = r#"{"type":"response_item","payload":{"item":{"type":"function_call","name":"web_search_tool","input":{"query":"rust async"}}}}"#;
+        let result = format_codex_event(line).unwrap();
+        assert!(result.contains("Searching: rust async"));
     }
 
     #[test]
@@ -1283,7 +1348,8 @@ mod tests {
 
     #[test]
     fn format_event_skips_non_function_response_item() {
-        let line = r#"{"type":"response_item","payload":{"item":{"type":"message","text":"hello"}}}"#;
+        let line =
+            r#"{"type":"response_item","payload":{"item":{"type":"message","text":"hello"}}}"#;
         assert!(format_codex_event(line).is_none());
     }
 
@@ -1296,6 +1362,7 @@ mod tests {
 
     #[test]
     fn format_event_tool_without_name() {
+        // When no name is present, falls back to "tool" as the tool name.
         let line = r#"{"type":"response_item","payload":{"item":{"type":"function_call"}}}"#;
         let result = format_codex_event(line).unwrap();
         assert!(result.contains("tool"));
