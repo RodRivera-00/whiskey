@@ -66,10 +66,7 @@ impl McpToolBridge {
             map.insert(name, tool);
         }
         Self {
-            source: ToolSource::Static {
-                tools: map,
-                order,
-            },
+            source: ToolSource::Static { tools: map, order },
         }
     }
 
@@ -81,10 +78,7 @@ impl McpToolBridge {
     /// `meta_tools` are always included alongside snapshot tools. This allows
     /// tools that reference the registry (like `ManageToolsTool`) to be
     /// visible in MCP without creating a circular dependency.
-    pub fn from_registry(
-        registry: Arc<DynamicRegistry>,
-        meta_tools: Vec<Arc<dyn Tool>>,
-    ) -> Self {
+    pub fn from_registry(registry: Arc<DynamicRegistry>, meta_tools: Vec<Arc<dyn Tool>>) -> Self {
         Self {
             source: ToolSource::Dynamic {
                 registry,
@@ -128,11 +122,8 @@ impl McpToolBridge {
             } => {
                 let snapshot = registry.snapshot();
                 // Collect registry tool names to deduplicate meta-tools.
-                let registry_names: std::collections::HashSet<&str> = snapshot
-                    .all_tools
-                    .iter()
-                    .map(|t| t.name())
-                    .collect();
+                let registry_names: std::collections::HashSet<&str> =
+                    snapshot.all_tools.iter().map(|t| t.name()).collect();
                 snapshot
                     .all_tools
                     .iter()
@@ -362,6 +353,7 @@ mod tests {
                 created_at: Utc::now(),
                 updated_at: Utc::now(),
                 created_by: None,
+                progress_tpl: None,
             },
             None,
         )
@@ -393,6 +385,7 @@ mod tests {
                 created_at: Utc::now(),
                 updated_at: Utc::now(),
                 created_by: None,
+                progress_tpl: None,
             },
             None,
         )
@@ -425,6 +418,7 @@ mod tests {
                 created_at: Utc::now(),
                 updated_at: Utc::now(),
                 created_by: None,
+                progress_tpl: None,
             },
             None,
         )
@@ -505,6 +499,7 @@ mod tests {
                 created_at: Utc::now(),
                 updated_at: Utc::now(),
                 created_by: None,
+                progress_tpl: None,
             },
             None,
         )
@@ -545,10 +540,7 @@ mod tests {
         // Both should be callable.
         let r1 = bridge.call_tool("echo_tool", json!({})).await.unwrap();
         assert!(r1.success);
-        let r2 = bridge
-            .call_tool("manage_tools", json!({}))
-            .await
-            .unwrap();
+        let r2 = bridge.call_tool("manage_tools", json!({})).await.unwrap();
         assert!(r2.success);
         assert_eq!(r2.output, "meta");
     }
@@ -573,6 +565,7 @@ mod tests {
                 created_at: Utc::now(),
                 updated_at: Utc::now(),
                 created_by: None,
+                progress_tpl: None,
             },
             None,
         )

@@ -87,6 +87,10 @@ impl Tool for ManageToolsTool {
                 "enabled": {
                     "type": "boolean",
                     "description": "Initial enabled state for add (defaults to true)."
+                },
+                "progress_tpl": {
+                    "type": "string",
+                    "description": "Optional progress template for streaming display (max 160 chars). Use {param_name} placeholders for argument substitution, e.g. '\u{1f680} Deploying {branch} to {server}'."
                 }
             },
             "required": ["action"]
@@ -142,6 +146,12 @@ impl ManageToolsTool {
             .and_then(|v| v.as_bool())
             .unwrap_or(true);
 
+        let progress_tpl = args
+            .get("progress_tpl")
+            .and_then(|v| v.as_str())
+            .map(|s| s.chars().take(160).collect::<String>())
+            .filter(|s| !s.is_empty());
+
         let expected_revision = args.get("expected_revision").and_then(|v| v.as_u64());
 
         let now = Utc::now();
@@ -158,6 +168,7 @@ impl ManageToolsTool {
             created_at: now,
             updated_at: now,
             created_by: None,
+            progress_tpl,
         };
 
         match self.registry.add_tool(def, expected_revision) {

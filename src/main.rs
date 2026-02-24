@@ -73,6 +73,7 @@ mod multimodal;
 mod observability;
 mod onboard;
 mod peripherals;
+mod progress;
 mod providers;
 mod runtime;
 mod security;
@@ -674,8 +675,7 @@ async fn main() -> Result<()> {
     // MCP server mode sends logs to stderr so stdout stays clean for
     // Content-Length framed JSON-RPC.
     let is_mcp_server = matches!(cli.command, Commands::McpServer);
-    let env_filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
 
     if is_mcp_server {
         let subscriber = fmt::Subscriber::builder()
@@ -1064,7 +1064,10 @@ async fn main() -> Result<()> {
             // Adapt binary-crate Tool instances to library-crate Tool trait.
             let lib_tools: Vec<std::sync::Arc<dyn zeroclaw::tools::Tool>> = tools_registry
                 .into_iter()
-                .map(|t| std::sync::Arc::new(BinToolAdapter(t)) as std::sync::Arc<dyn zeroclaw::tools::Tool>)
+                .map(|t| {
+                    std::sync::Arc::new(BinToolAdapter(t))
+                        as std::sync::Arc<dyn zeroclaw::tools::Tool>
+                })
                 .collect();
 
             // Create DynamicRegistry with static tools + dynamic tool management.
